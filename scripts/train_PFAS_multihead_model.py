@@ -141,14 +141,14 @@ lr = 1e-5
 num_iterations = 1
 random_init = False  # Set to True to ablate transfer learning (random DreaMS weights)
 hidden_dim = 128  # Option B FFN hidden layer size
-loss_weights = (1.0, 1.0, 1.0)  # (has_f, oecd_pfas, subtype)
+loss_weights = (1.0, 1.0, 1.0, 1.0)  # (has_f, cf2, cf3, chain)
 enable_calibration_reporting = False  # disabled for now per request -- flip to True to re-enable
 
-# Larger than the single-task scripts' default 64: Head 3's positive rate
-# is low (~6.6% of molecules are is_oecd_pfas), so a batch of 64 would
-# frequently contain 0 or very few Head-3-eligible examples. Cheap to
-# increase since DreaMS's forward pass dominates compute regardless of
-# head count.
+# Larger than the single-task scripts' default 64: cf2/cf3/chain's
+# positive rate is low across the whole dataset (a few percent each), so
+# a batch of 64 would frequently contain 0 or very few positive examples
+# for those heads. Cheap to increase since DreaMS's forward pass
+# dominates compute regardless of head count.
 if DEBUG:
     batch_size = 1
 else:

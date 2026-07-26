@@ -1501,3 +1501,69 @@ the same thing. Verified via the same smoke test: old ungated
 absent, new `pr_table_{oecd_pfas,cf2,cf3,chain}_true_pipeline_ion_mode_*_{seed}.csv`
 files are present, `has_f`'s ion-mode files are unaffected.
 
+## 27. Replaced the hierarchical/masked model with a flat multi-label model (2026-07-25)
+
+Mentor Roman's question: why use 3 hierarchical/masked heads (has_f ->
+oecd_pfas -> subtype[cf2,cf3,chain], each downstream head's loss masked
+to the upstream head's true-positive subset) instead of framing this as
+flat multi-class multi-label classification, or separate independent
+binary models per class? Decision: **replace** the hierarchical/masked
+model entirely rather than keep both for comparison -- the masked-loss
+code, the cascade/greedy-threshold/true-pipeline reporting machinery
+(sections 22, 26), and the `oecd_pfas` head are all removed from
+`massspecgym/models/pfas/multihead.py`. `HalogenDetectorDreamsMultiHead`
+keeps its name/import path but its contents are now the flat model.
+
+**New architecture**: shared DreaMS + ion-mode-concat trunk -> one hidden
+`Linear(1024+3, hidden_dim)` + ReLU (the same layer that existed before,
+now explicitly framed as "the hidden non-linearity," directly answering
+Roman's "it's just linear regression on top" comment) -> 4 **separate**
+`nn.Linear(hidden_dim, 1)` heads, each with its own independent weights:
+`has_f`, `cf2`, `cf3`, `chain`. `oecd_pfas` is dropped as a trained head
+(no loss term, no metric) but is still reported post-hoc, purely for
+comparison, as `pr_table_derived_oecd_pfas_{seed}.csv`: probability
+derived as `1 - (1-p_cf2)*(1-p_cf3)*(1-p_chain)` (probabilistic OR, not
+a thresholded boolean, so the full 0.0-1.0 PR sweep stays meaningful),
+true label as `cf2 OR cf3 OR chain`.
+
+**Flat multi-label training**: every head's loss is now a plain
+full-batch `binary_cross_entropy_with_logits`, unmasked -- no head's
+label gates another's loss or metrics anymore. `loss_weights` changes
+from a 3-tuple `(has_f, oecd_pfas, subtype)` to a 4-tuple `(has_f, cf2,
+cf3, chain)`, still equal-weighted `(1,1,1,1)` for now. Reporting is
+correspondingly much simpler: every task just gets one unconditional
+`_compute_pr_table` (full val set) + ion-mode breakdown -- no
+cascaded/predicted-cascade/greedy-cascade/true-pipeline variants needed,
+since no head gates another anymore.
+
+**Watch-item flagged, not yet resolved**: unlike the old hierarchical
+model (where Head 3's loss was masked to the already-enriched
+`is_oecd_pfas=1` subset), `cf2`/`cf3`/`chain`'s loss is now computed over
+the *entire* dataset, where they're rare positives diluted by the whole
+has_f=0 majority -- likely weaker gradient signal for those heads than
+before. Starting with equal loss weights keeps the first real run a
+clean read on this exact question; if `cf2`/`chain` come back badly
+undertrained relative to the old hierarchical numbers (sections 21, 24,
+26), that's itself a meaningful, reportable result for the mentor
+discussion, not something to pre-correct with class weights before
+seeing real numbers.
+
+**Note for future readers**: the hierarchical-model results in sections
+21, 24, 25, and 26 describe an architecture that no longer exists in the
+codebase. Those numbers remain valid as a historical record (and as the
+only available "before" comparison point, since the hierarchical model
+itself was deleted rather than kept alongside), but the code no longer
+matches what those sections describe.
+
+Verified via a new mocked-backbone smoke test (`test_flat_multihead.py`,
+same mocking pattern as the earlier cascade tests): (1) confirmed no
+masking -- calling `step()` with identical cf2/cf3/chain labels but
+different has_f labels produces numerically identical cf2/cf3/chain
+losses; (2) confirmed the total loss matches a hand-computed unmasked
+4-way BCE sum and that gradients flow to `fc_shared` and all 4 heads;
+(3) ran a full validation epoch and confirmed all 4 PR tables + the
+derived oecd_pfas report + ion-mode breakdowns + calibration figure are
+produced, and that no filename containing `oecd_pfas` (other than the
+intentional derived report), `cascade`, `cascaded`, `greedy`, or
+`true_pipeline` appears anywhere in the output directory.
+
