@@ -15,6 +15,12 @@ TASKS = ["has_f", "cf2", "cf3", "chain"]
 METRIC_CLASSES = {"precision": BinaryPrecision, "recall": BinaryRecall, "accuracy": BinaryAccuracy}
 ION_MODE_NAMES = {0: "negative", 1: "positive", 2: "unknown"}
 
+# Per-head best-F1 operating points, used only to label predictions in the
+# per-example validation dump (val_predictions_*.csv) for failure-mode
+# analysis -- distinct from self.threshold (0.5), which drives the live
+# training-time precision/recall/accuracy metrics uniformly across heads.
+PER_TASK_THRESHOLDS = {"has_f": 0.5, "cf2": 0.3, "cf3": 0.3, "chain": 0.2}
+
 
 class HalogenDetectorDreamsMultiHead(HalogenDetectorDreamsTest):
     """
@@ -231,6 +237,28 @@ class HalogenDetectorDreamsMultiHead(HalogenDetectorDreamsTest):
                     out_pth = os.path.join(seed_dir, f"pr_table_{task}_ion_mode_{mode_name}_{self.seed}.csv")
                     df_mode.to_csv(out_pth, index=False)
                     print(f"Wrote per-mode PR table for [{task}] {mode_name} mode (n={n}) to {out_pth}")
+
+        # Per-example prediction dump -- enables offline failure-mode
+        # analysis (FP/FN characterization per head, cross-head
+        # intersection questions like "when cf2 misses, does has_f still
+        # catch it") without retraining. `identifier` joins back to the
+        # source TSV for smiles/inchikey/precursor_mz/etc. Predicted
+        # labels use each head's own best-F1 threshold (PER_TASK_THRESHOLDS),
+        # not the shared self.threshold used for training-time metrics.
+        pred_data = {
+            "identifier": self.all_identifiers,
+            "ion_mode": self.all_ion_modes,
+        }
+        for task in TASKS:
+            y_true_task = np.array(self.all_true_labels[task])
+            y_prob_task = np.array(self.all_predicted_probs[task])
+            pred_data[f"true_{task}"] = y_true_task
+            pred_data[f"prob_{task}"] = y_prob_task
+            pred_data[f"pred_{task}"] = (y_prob_task >= PER_TASK_THRESHOLDS[task]).astype(int)
+        df_val_predictions = pd.DataFrame(pred_data)
+        val_pred_pth = os.path.join(seed_dir, f"val_predictions_{self.seed}.csv")
+        df_val_predictions.to_csv(val_pred_pth, index=False)
+        print(f"Wrote per-example validation predictions ({len(df_val_predictions)} rows) to {val_pred_pth}")
 
         # Optional: derive is_oecd_pfas = cf2 OR cf3 OR chain, purely for
         # reporting -- NOT a trained head, no loss/metric. Useful for

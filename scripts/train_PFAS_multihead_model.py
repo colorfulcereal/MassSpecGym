@@ -29,6 +29,7 @@ from rdkit import Chem
 from massspecgym.data.transforms import MolToPFASVector
 import numpy as np
 from pytorch_lightning.loggers import WandbLogger
+from pytorch_lightning.callbacks import ModelCheckpoint
 import pytorch_lightning as pl
 import time
 import re
@@ -183,11 +184,26 @@ for i in range(0, num_iterations):
     init_tag = "RandomInit" if random_init else "Pretrained"
     wandb_logger = WandbLogger(project=f'PFASDetection-MultiHead-CombinedNISTPFASEnveda180')
 
+    # No checkpoint was ever saved for prior runs of this script, which
+    # made it impossible to reload a trained model for post-hoc analysis
+    # (e.g. per-example failure-mode inspection) without a full retrain.
+    # save_last always keeps a reloadable final checkpoint regardless of
+    # how val_/loss trends; monitor also keeps the best-val_loss epoch.
+    checkpoint_callback = ModelCheckpoint(
+        dirpath=f"checkpoints_{seed}",
+        filename="multihead-{epoch}-{step}",
+        save_last=True,
+        save_top_k=1,
+        monitor="val_/loss",
+        mode="min",
+    )
+
     trainer = Trainer(
             accelerator="auto",
             devices="auto",
             max_epochs=max_epochs,
             logger=wandb_logger,
+            callbacks=[checkpoint_callback],
             val_check_interval=0.2)
 
     wandb_logger.experiment.config["batch_size"] = batch_size
