@@ -159,7 +159,8 @@ for i in range(0, num_iterations):
     dataset = MultiHeadPFASDataset(
         spec_transform=SpecTokenizer(n_peaks=n_peaks),
         mol_transform=MolToPFASVector(),
-        pth='/teamspace/studios/this_studio/files/combined_nistpfas_enveda180_with_fold.tsv',
+        #pth='/teamspace/studios/this_studio/files/combined_nistpfas_enveda180_with_fold.tsv',
+        pth='/teamspace/studios/this_studio/files/combined_nistpfas_enveda180_with_fold_MH_only.tsv',
     )
 
     data_module = MassSpecDataModule(
@@ -182,7 +183,7 @@ for i in range(0, num_iterations):
     )
 
     init_tag = "RandomInit" if random_init else "Pretrained"
-    wandb_logger = WandbLogger(project=f'PFASDetection-MultiHead-CombinedNISTPFASEnveda180')
+    wandb_logger = WandbLogger(project=f'PFASDetection-MultiHead-CombinedNISTPFASEnveda180-MHOnly')
 
     # No checkpoint was ever saved for prior runs of this script, which
     # made it impossible to reload a trained model for post-hoc analysis
