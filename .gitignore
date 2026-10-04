@@ -146,3 +146,5 @@ NIST20_MoNA_A_all_with_F_Murcko_split_MCE_test_minimum_cols.pkl
 
 # Results
 results/
+
+.claude/
