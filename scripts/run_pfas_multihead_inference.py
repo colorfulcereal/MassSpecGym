@@ -53,6 +53,9 @@ def read_mzml_polarity_map(pth: Path) -> dict[int, int]:
     MSData.from_mzml's own dataframe doesn't expose polarity (it's read
     and dropped internally by dreams.utils.io.read_mzml), so it's read
     directly here via pyopenms instead.
+
+    Kept for backward compatibility / debugging; load_mzml_spectra no
+    longer uses this -- see read_mzml_polarity_list below for why.
     """
     exp = oms.MSExperiment()
     oms.MzMLFile().load(str(pth), exp)
@@ -79,12 +82,49 @@ def _scan_number_from_native_id(native_id: str) -> int:
     return int(native_id) if native_id.isdigit() else -1
 
 
+def read_mzml_polarity_list(pth: Path) -> list[int]:
+    """
+    Ion-mode index (0=negative, 1=positive, 2=unknown) for every MS-level>1
+    spectrum, in file order.
+
+    Matching polarity back to MSData's dataframe by scan number (as
+    read_mzml_polarity_map does) silently breaks on non-Thermo native IDs:
+    e.g. Sciex/Agilent-style "scanId=74592" native IDs don't contain
+    "scan=" and aren't bare digits, so _scan_number_from_native_id returns
+    -1 for every spectrum and every row gets tagged "unknown" ion mode --
+    which the model then takes as a real input feature, not a missing
+    value. MSData.to_pandas()'s row order matches pyopenms's MS2-only
+    iteration order 1:1 (verified against precursor m/z), regardless of
+    vendor, so positional alignment in load_mzml_spectra is used instead.
+    """
+    exp = oms.MSExperiment()
+    oms.MzMLFile().load(str(pth), exp)
+    polarities = []
+    for spec in exp:
+        if spec.getMSLevel() <= 1:
+            continue
+        polarity = spec.getInstrumentSettings().getPolarity()
+        if polarity == oms.IonSource.Polarity.POSITIVE:
+            polarities.append(1)
+        elif polarity == oms.IonSource.Polarity.NEGATIVE:
+            polarities.append(0)
+        else:
+            polarities.append(2)
+    return polarities
+
+
 def load_mzml_spectra(pth: Path, dformat: DataFormatA) -> pd.DataFrame:
     msdata = MSData.from_mzml(pth, verbose_parser=False)
     df = msdata.to_pandas()
-    polarity_map = read_mzml_polarity_map(pth)
-
-    df["ion_mode_idx"] = df["scan_number"].map(polarity_map).fillna(2).astype(int)
+    polarities = read_mzml_polarity_list(pth)
+    if len(polarities) == len(df):
+        df["ion_mode_idx"] = polarities
+    else:
+        print(f"  WARNING: {len(polarities)} MS2 spectra read for polarity but "
+              f"{len(df)} rows in MSData for {pth.name} -- falling back to "
+              f"scan-number matching (may tag everything 'unknown').")
+        polarity_map = read_mzml_polarity_map(pth)
+        df["ion_mode_idx"] = df["scan_number"].map(polarity_map).fillna(2).astype(int)
     df["quality"] = [
         dformat.val_spec(np.asarray(spec), prec_mz, return_problems=True)
         for spec, prec_mz in zip(df["spectrum"], df["precursor_mz"])

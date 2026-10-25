@@ -160,7 +160,14 @@ for i in range(0, num_iterations):
         spec_transform=SpecTokenizer(n_peaks=n_peaks),
         mol_transform=MolToPFASVector(),
         #pth='/teamspace/studios/this_studio/files/combined_nistpfas_enveda180_with_fold.tsv',
-        pth='/teamspace/studios/this_studio/files/combined_nistpfas_enveda180_with_fold_MH_only.tsv',
+        #pth='/teamspace/studios/this_studio/files/combined_nistpfas_enveda180_with_fold_MH_only.tsv',
+        # 2026-10-24: now includes FMS2Lib (63,046 spectra, all classes, not just
+        # isolated-CF2/CF3) merged in via
+        # scripts/prepare_combined_nistpfas_enveda180_fms2lib_dataset.py -- FMS2Lib
+        # molecules shared with the existing set kept their existing fold; new
+        # FMS2Lib molecules got a fresh Murcko Histogram Split. Re-upload the new
+        # TSV to this exact path on Lightning Studio before running.
+        pth='/teamspace/studios/this_studio/files/combined_nistpfas_enveda180_fms2lib_with_fold_MH_only.tsv',
     )
 
     data_module = MassSpecDataModule(
@@ -184,6 +191,7 @@ for i in range(0, num_iterations):
 
     init_tag = "RandomInit" if random_init else "Pretrained"
     wandb_logger = WandbLogger(project=f'PFASDetection-MultiHead-CombinedNISTPFASEnveda180-MHOnly')
+    dataset_version = "with_fms2lib"  # distinguishes this run from pre-2026-10-24 runs in the same wandb project
 
     # No checkpoint was ever saved for prior runs of this script, which
     # made it impossible to reload a trained model for post-hoc analysis
@@ -214,6 +222,7 @@ for i in range(0, num_iterations):
     wandb_logger.experiment.config["hidden_dim"] = hidden_dim
     wandb_logger.experiment.config["loss_weights"] = loss_weights
     wandb_logger.experiment.config["enable_calibration_reporting"] = enable_calibration_reporting
+    wandb_logger.experiment.config["dataset_version"] = dataset_version
 
     data_module.prepare_data()
     data_module.setup()

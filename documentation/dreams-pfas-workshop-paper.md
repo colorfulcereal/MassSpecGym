@@ -1567,3 +1567,99 @@ produced, and that no filename containing `oecd_pfas` (other than the
 intentional derived report), `cascade`, `cascaded`, `greedy`, or
 `true_pipeline` appears anywhere in the output directory.
 
+## 28. FMS2Lib merged into the training set; retraining pending (2026-10-24)
+
+Jonathan (mentor Roman's collaborator) shared a new external paper: Yang,
+Wang, et al., "FMS2Lib: A Machine Learning-Ready Tandem Mass Spectral
+Library for Nontargeted Analysis of Non-conventional PFAS" (ChemRxiv
+10.26434/chemrxiv.15010212/v1). FMS2Lib is a public experimental MS/MS
+library of 34,686 fluorinated drug-like compounds (1,037 ToxCast
+compounds also screened), built by the paper's authors specifically to
+retrain formula/structure-prediction models that otherwise perform
+poorly on fluorine chemistry -- same core premise as this project,
+independent outside confirmation. Library, source, and demo datasets are
+public on GitHub (`huiUofT/FMS2Lib`); `data/FMS2Lib/FMS2Lib.mgf` is the
+actual spectral library (63,046 spectra: 34,686 fluorinated + 28,360
+non-fluorinated SMILES entries bundled as the library's own training
+decoys, confirmed by its `docs/DATA_AND_MODELS.md`).
+
+**EDA + overlap against our training set** (`results/fms2lib_overlap_eda.md`,
+`results/fms2lib_monomer_eda.csv`): 100% `[M+H]+` (already monomer-only, no
+filtering needed). RDKit classification using the same `MolToPFASVector`/
+`MolToIsolatedCF2Vector`/`MolToIsolatedCF3Vector` checkers as training
+labels: 9,767 isolated-CF2/CF3 compounds, 24,865 "other fluorine"
+(aromatic ring C-F or a carbon that still carries an H -- independently
+re-verified via a second RDKit method + SMARTS substructure search that
+these are genuinely not OECD PFAS, 0 mismatches), **0 chain-PFAS
+compounds** -- FMS2Lib is drug-like scaffolds, not perfluoroalkyl chains,
+so it cannot help the `chain` head at all. Of the 9,767 isolated-CF2/CF3
+compounds, 4,267 already overlapped the existing 177,444-compound
+training set (by 14-char InChIKey connectivity layer); 5,500 were new --
+the first external cf2/cf3-relevant data this project has ever had
+outside Enveda-180/NIST-PFAS itself (Jonathan's labeled environmental
+PFAS set has zero isolated-CF2/CF3 compounds, so FMS2Lib does not close
+that specific gap, only the "zero external training/eval data at all"
+one).
+
+**Decision: merge ALL of FMS2Lib into training (not just the
+isolated-CF2/CF3 subset) and retrain, tagging origin.** New script:
+`scripts/prepare_combined_nistpfas_enveda180_fms2lib_dataset.py`. Mirrors
+this doc's own section 17 precedent (preserve NIST-PFAS's original fold,
+Murcko-split only Enveda-180's then-new molecules) applied one level up:
+molecules FMS2Lib shares with the existing set (25,157 spectra) keep
+their EXISTING fold, appended as extra replicate spectra -- no
+resplitting, no leakage risk. Molecules FMS2Lib adds that are genuinely
+new (37,862 unique, 37,889 spectra) get a FRESH Murcko Histogram Split
+(`assign_folds()`, verbatim transcription of section 16/17's algorithm,
+`val_mols_frac=0.15`), run only on this new pool. Every row gets a new
+`source_dataset` column (`"pre_fms2lib"` / `"fms2lib"`) so FMS2Lib's
+contribution can be sliced out later for eval or drift checks. Confirmed
+`MassSpecDataset` does a plain unchecked `pd.read_csv` with no schema
+assertion, so the extra column is safe. `collision_energy` for FMS2Lib
+rows is a 30.0 placeholder (FMS2Lib's own MGF has no CE field, per its
+docs); confirmed `MultiHeadPFASDataset.__getitem__` never reads
+`collision_energy`, so this is inert for this training script
+specifically, though flagged in the new script's docstring for any other
+consumer.
+
+**Result**: `combined_nistpfas_enveda180_fms2lib_with_fold_MH_only.tsv`,
+863,150 rows (800,104 pre_fms2lib + 63,046 fms2lib), 4.69 GB. The
+feared failure mode from section 16/17 -- acyclic PFAS chains collapsing
+into one Murcko histogram group and vanishing from one fold -- did NOT
+recur: FMS2Lib's 37,862 new, mostly ring-containing drug-like molecules
+split into 80 distinct Murcko histogram groups (vs. essentially 1 for
+NIST-PFAS's chain-PFAS last time), landing at 76.7% train / 23.3% val
+(target 15% val -- same whole-group-increment overshoot the original
+Enveda-180 split also showed, 19.45% actual vs. 15% target, so expected
+algorithm behavior, not a bug). No category collapsed to zero val
+representation; isolated_cf2_or_cf3 got 7,214 train / 2,569 val spectra.
+
+**Per-head positive-rate shift, old vs. new** (streamed over both full
+files): has_f 26.13% -> 28.24%; cf3 6.701% -> 7.272% (+9,152 positives);
+cf2 0.588% -> 0.618% (+631 positives); **chain 2.487% -> 2.305%, with its
+absolute positive count completely unchanged at 19,895** -- FMS2Lib
+contributes zero chain-PFAS examples, so this merge dilutes chain's
+already-low relative prevalence slightly rather than helping it. This
+retrain is expected to move has_f/cf2/cf3, not chain.
+
+`scripts/train_PFAS_multihead_model.py` updated: hardcoded `pth=` now
+points at the new filename (still needs the file re-uploaded to that
+exact Lightning Studio path before the next run), added a
+`dataset_version` wandb config field so this run doesn't get conflated
+with pre-FMS2Lib runs in the same wandb project history. Deliberately
+left `loss_weights` and `batch_size` unchanged -- consistent with this
+doc's own section 27 position (equal weights first, let the real numbers
+decide whether under-training is actually a problem, don't pre-correct
+on a guess).
+
+**Not yet done**: the actual retraining run (requires Lightning Studio
+GPU access this environment doesn't have -- the user needs to upload the
+new TSV and kick it off), and recomputing per-head operating points
+(best-F1 / 95%-precision thresholds) on the new validation fold once a
+checkpoint exists -- the old thresholds (has_f 0.5, chain 0.2) were
+picked on the pre-FMS2Lib validation distribution and should not be
+reused blindly given the positive-rate shift above. No existing reusable
+threshold-picking script was found in `scripts/`; this was done ad hoc
+in earlier sessions (PR curves, confidence histograms) and will need a
+new script.
+
