@@ -72,9 +72,21 @@ def normalize_adduct(a) -> str:
     return "" if pd.isna(a) else str(a).strip()
 
 
-def parse_folder_spectra(in_dir: Path) -> pd.DataFrame:
+def make_dformat(max_mz: float):
+    """DataFormatA with max_mz/max_prec_mz overridden -- default (1000.0) reproduces the
+    installed dreams package's own hardcoded cutoff byte-for-byte; a higher value admits
+    spectra with fragment peaks (or a precursor) above 1000 Da that would otherwise be
+    silently dropped by the quality gate before ever reaching the manifest/model."""
+    class _DFormat(DataFormatA):
+        pass
+    _DFormat.max_mz = max_mz
+    _DFormat.max_prec_mz = max_mz
+    return _DFormat()
+
+
+def parse_folder_spectra(in_dir: Path, max_mz: float = 1000.0) -> pd.DataFrame:
     """All spectra in in_dir, quality-gated, with a stable row_idx per file. No model loaded."""
-    dformat = DataFormatA()
+    dformat = make_dformat(max_mz)
     files = find_input_files(str(in_dir))
     print(f"Found {len(files)} input file(s) under {in_dir}.")
     parts = []
@@ -114,13 +126,17 @@ def main():
                          help="Adduct to assume for features when the feature list has no adduct column.")
     parser.add_argument("--allowed_adducts", default="[M-H]-,[M+H]+")
     parser.add_argument("--ppm_tol", type=float, default=10.0)
+    parser.add_argument("--max_mz", type=float, default=1000.0,
+                         help="Quality-gate m/z upper bound (fragment peaks and precursor), passed to "
+                              "DataFormatA. Default 1000.0 matches the installed dreams package's own "
+                              "hardcoded cutoff; raise it to admit spectra with peaks above that.")
     parser.add_argument("--quality_summary_csv", default=None,
                          help="If given, appends this folder's full quality-gate tally (every spectrum in --in_dir, "
                               "not just matched ones) so write-ups don't need Phase 2 to re-touch every file.")
     args = parser.parse_args()
 
     allowed_adducts = {a.strip() for a in args.allowed_adducts.split(",")}
-    spec = parse_folder_spectra(Path(args.in_dir))
+    spec = parse_folder_spectra(Path(args.in_dir), max_mz=args.max_mz)
     spec["folder"] = args.folder
 
     if args.quality_summary_csv:

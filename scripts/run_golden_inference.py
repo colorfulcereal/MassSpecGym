@@ -40,6 +40,17 @@ from massspecgym.models.pfas import HalogenDetectorDreamsMultiHead
 from massspecgym.models.pfas.multihead import TASKS, PER_TASK_THRESHOLDS
 
 
+def make_dformat(max_mz: float):
+    """DataFormatA with max_mz/max_prec_mz overridden -- see build_pfas_golden_manifest.py's
+    copy of this helper for the full rationale. Must be used with the SAME --max_mz the
+    manifest was built with, or the quality gate here and the manifest's row set disagree."""
+    class _DFormat(DataFormatA):
+        pass
+    _DFormat.max_mz = max_mz
+    _DFormat.max_prec_mz = max_mz
+    return _DFormat()
+
+
 def parse_roots(spec: str) -> dict[str, Path]:
     roots = {}
     for part in spec.split(","):
@@ -59,6 +70,9 @@ def main():
     parser.add_argument("--hidden_dim", type=int, default=128)
     parser.add_argument("--batch_size", type=int, default=128)
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda", "mps"])
+    parser.add_argument("--max_mz", type=float, default=1000.0,
+                         help="Quality-gate + tokenizer m/z upper bound -- must match the value "
+                              "--manifest_csv was built with (build_pfas_golden_manifest.py's --max_mz).")
     args = parser.parse_args()
 
     if args.device == "auto":
@@ -77,8 +91,8 @@ def main():
     )
     model.eval()
     model.to(device)
-    tokenizer = SpecTokenizer(n_peaks=args.n_highest_peaks)
-    dformat = DataFormatA()
+    tokenizer = SpecTokenizer(n_peaks=args.n_highest_peaks, matchms_kwargs={"mz_to": args.max_mz})
+    dformat = make_dformat(args.max_mz)
 
     pred_parts = []
     file_groups = manifest.dropna(subset=["file_name"])[["folder", "file_name"]].drop_duplicates()

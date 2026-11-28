@@ -142,7 +142,17 @@ lr = 1e-5
 num_iterations = 1
 random_init = False  # Set to True to ablate transfer learning (random DreaMS weights)
 hidden_dim = 128  # Option B FFN hidden layer size
-loss_weights = (1.0, 1.0, 1.0, 1.0)  # (has_f, cf2, cf3, chain)
+loss_weights = (1.0, 1.0, 1.0, 2.5)  # (has_f, cf2, cf3, chain)
+# chain upweighted 2026-11-28: the FMS2Lib retrain (seed 1795803338) caused a real,
+# reproduced-on-two-checkpoint-pairs chain recall regression on external data
+# (Jonathan's labeled set, concentrated in the soil_nrw matrix, -16 to -23 points)
+# despite FMS2Lib contributing zero new chain-positive examples -- traced to
+# negative transfer in the shared, fully fine-tuned backbone diluting chain's
+# already-thin signal (2.89% positive rate in train) once ~7.4% more unrelated
+# data was merged in. Upweighting chain's loss gives it more pull in the shared-
+# backbone gradient update, to compete with that -- untested hypothesis, the point
+# of this retrain is to check it against Jonathan's data the same way the
+# regression was found, not to assume it works.
 enable_calibration_reporting = False  # disabled for now per request -- flip to True to re-enable
 
 # Larger than the single-task scripts' default 64: cf2/cf3/chain's
